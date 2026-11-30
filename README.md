@@ -61,6 +61,7 @@ Settings come from environment variables, or from a `.env` file in the directory
 | `NOTEBOOK_ID` | empty | Enables the NotebookLM features when set |
 | `BRIDGE_PORT` | `8000` | NotebookLM bridge port |
 | `BRIDGE_URL` | `http://127.0.0.1:8000` | Where the server finds the bridge |
+| `BRIDGE_CLIENT_ID`, `BRIDGE_CLIENT_SECRET` | empty | Cloudflare Access service token, if the bridge is behind Access |
 
 ### Keeping your data in its own repo
 
@@ -98,7 +99,7 @@ npm run bridge:login      # once: Google sign-in (downloads Chromium for Playwri
 npm run start:all         # tracker + bridge together
 ```
 
-On a job page, **Analyze match** returns a score, verdict, strengths, gaps and red flags, stored in the job's JSON. **Generate cover letter** writes a short, objective letter into an editable Markdown box. Both send only the job URL to NotebookLM, so it must be able to read the posting. Without `NOTEBOOK_ID`, these controls are hidden and `start:all` starts only the tracker.
+On a job page, **Analyze match** returns a score, verdict, strengths, gaps and red flags, stored in the job's JSON. **Generate cover letter** writes a short, objective letter into an editable Markdown box. Both send only the job URL to NotebookLM, so it must be able to read the posting. The bridge runs one request at a time: while it is working, another one fails with "NotebookLM is busy". A request is abandoned after about two minutes. Without `NOTEBOOK_ID`, these controls are hidden and `start:all` starts only the tracker.
 
 ## Sourcing API
 
@@ -137,7 +138,13 @@ node scripts/migrate.js json sqlite   # or: json d1, sqlite d1, ...
 
 ## Cloudflare (Workers + D1)
 
-The same app runs as a Cloudflare Worker with a D1 database and Cloudflare Access in front. `core.js` is the runtime-neutral API (Web `Request` in, `Response` out) shared by `server.js` (Node) and `worker.js` (Workers). An instance is just a folder with a `wrangler.jsonc` that points at this repo; see `job-hunt-tracker-data-v2` for a working example and the deploy runbook. The Worker refuses all requests unless Cloudflare Access is configured (`access.js`). `ACCESS_AUD` may list several Access applications (comma-separated). A token with an `email` claim is a person; any other identity, such as an AI bot's Access service token, may only `POST /api/jobs/source` (`worker.js`). `scripts/export-sql.js` turns any backend into SQL you can load with `wrangler d1 execute`. NotebookLM features are local only.
+The same app runs as a Cloudflare Worker with a D1 database and Cloudflare Access in front. `core.js` is the runtime-neutral API (Web `Request` in, `Response` out) shared by `server.js` (Node) and `worker.js` (Workers). An instance is just a folder with a `wrangler.jsonc` that points at this repo; see `job-hunt-tracker-data-v2` for a working example and the deploy runbook. The Worker refuses all requests unless Cloudflare Access is configured (`access.js`). `ACCESS_AUD` may list several Access applications (comma-separated). A token with an `email` claim is a person; any other identity, such as an AI bot's Access service token, may only `POST /api/jobs/source` (`worker.js`). `scripts/export-sql.js` turns any backend into SQL you can load with `wrangler d1 execute`. NotebookLM features are off unless configured (see below).
+
+### NotebookLM from the Worker
+
+The bridge needs Python and your Google session, so it can't run on Workers. To use the features on a deployed instance, keep the bridge on your own machine and expose it through a Cloudflare Tunnel. Set `NOTEBOOK_ID` and `BRIDGE_URL` as Worker vars, and `BRIDGE_CLIENT_ID` and `BRIDGE_CLIENT_SECRET` with `wrangler secret put`. They only work while that machine and the bridge are up.
+
+**The bridge has no authentication of its own** and can list and query every notebook in the account. Never expose it without protection: put an Access application with a service-token policy in front of the hostname, have `cloudflared` require and verify the Access token too, and route only `/notebooks/<NOTEBOOK_ID>/ask`.
 
 ## Data format
 

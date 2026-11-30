@@ -29,7 +29,7 @@ async function api(req, res, url) {
     body: hasBody ? Readable.toWeb(req) : undefined,
     duplex: 'half',
   });
-  const response = await handleApi(request, store);
+  const response = await handleApi(request, store, process.env);
   res.writeHead(response.status, { 'content-type': response.headers.get('content-type') });
   res.end(Buffer.from(await response.arrayBuffer()));
 }
