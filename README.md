@@ -30,6 +30,7 @@ npm start                   # http://localhost:3000
   - **Rejected:** closed without an offer (rejected, ghosted, withdrawn, position filled).
 
   Screening and Interviewing share one board slot, stacked. Hover a column title for its definition.
+- **Sourced and Trash (off the board):** two more statuses have their own pages, linked in the header with counts. **Sourced** is an inbox for jobs an AI found for you (see [Sourcing API](#sourcing-api)); Save moves one to the board's Saved column, Trash discards it. **Trash** holds jobs you're not interested in; every card and job page has a 🗑 button. Trashed jobs are kept, so the same posting is never sourced twice, and can be restored or deleted for good. Pasting a URL always lands in **Saved**, and re-adding a sourced or trashed URL promotes it to Saved.
 - **Open it:** click a card for the full page. Fields autosave. Notes are inline Markdown: click to edit, Esc or Cmd+Enter to render. `- [ ]` task checkboxes can be ticked directly.
 - **Re-scrape:** the job page has a button to re-fetch scraped fields. Notes, status and referral are kept.
 - **Insider referral:** a 🤝 toggle on each card and job page.
@@ -52,7 +53,10 @@ Settings come from environment variables, or from a `.env` file in the directory
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DATA_DIR` | `./data` | Folder holding the job JSON files. Relative paths resolve from where you launch. |
+| `STORAGE` | `json` | Storage backend: `json`, `sqlite` or `d1` (see [Storage backends](#storage-backends)) |
+| `DATA_DIR` | `./data` | Folder holding the job JSON files (`json`), and the default home of `jobs.db` (`sqlite`). Relative paths resolve from where you launch. |
+| `SQLITE_PATH` | `<DATA_DIR>/jobs.db` | SQLite database file |
+| `CF_ACCOUNT_ID`, `D1_DATABASE_ID`, `CF_API_TOKEN` | empty | Cloudflare D1 credentials (token needs D1 Edit) |
 | `PORT` | `3000` | Web UI port |
 | `NOTEBOOK_ID` | empty | Enables the NotebookLM features when set |
 | `BRIDGE_PORT` | `8000` | NotebookLM bridge port |
@@ -96,9 +100,48 @@ npm run start:all         # tracker + bridge together
 
 On a job page, **Analyze match** returns a score, verdict, strengths, gaps and red flags, stored in the job's JSON. **Generate cover letter** writes a short, objective letter into an editable Markdown box. Both send only the job URL to NotebookLM, so it must be able to read the posting. Without `NOTEBOOK_ID`, these controls are hidden and `start:all` starts only the tracker.
 
+## Sourcing API
+
+Anything that can make an HTTP request (an AI agent, a script) can add jobs to the **Sourced** inbox. The server only listens on `127.0.0.1` and has no auth, so run the agent on the same machine.
+
+```bash
+curl -X POST http://localhost:3000/api/jobs/source -H 'content-type: application/json' -d '{
+  "url": "https://boards.greenhouse.io/acme/jobs/123",
+  "title": "Staff PHP Engineer",
+  "company": "Acme",
+  "location": "EU",
+  "workType": "Remote",
+  "pay": "€120k",
+  "sourceNote": "PHP + AWS, remote EU, matches your profile"
+}'
+```
+
+- Only `url` is required. If `title` or `company` is missing, the page is scraped to fill them in; fields you send win over scraped ones. Optional: `location`, `pay`, `workType` (`Remote`, `Hybrid`, `On-site`), `description`, `ats`, `sourceNote` (why it was picked; shown on the Sourced page).
+- Send `{"jobs": [ {...}, {...} ]}` (max 50) to add several at once. The response is `{"results": [...]}` with one `created`, `duplicate` or `error` entry per job.
+- A single job returns `201` with `{"result":"created","job":{...}}`, `409` with `"result":"duplicate"` if that URL is already tracked in **any** status (including Trash), or `400` for a bad URL.
+- To see what already exists before searching: `GET /api/jobs?status=sourced,saved,trash` (comma-separated filter, all statuses if omitted).
+
+## Storage backends
+
+Pick one with `STORAGE`:
+
+- `json` (default): one JSON file per job in `DATA_DIR`. Easy to diff and keep in git.
+- `sqlite`: a single local file using Node's built-in `node:sqlite` (Node 22.5+, no npm packages).
+- `d1`: Cloudflare D1 through its REST API, so the same data is reachable from anywhere. Create a database (`wrangler d1 create job-hunt`), then set `CF_ACCOUNT_ID`, `D1_DATABASE_ID` and an API token with D1 Edit permission. The `jobs` table is created automatically.
+
+To move existing data between backends (upsert only, the source is left untouched):
+
+```bash
+node scripts/migrate.js json sqlite   # or: json d1, sqlite d1, ...
+```
+
+## Cloudflare (Workers + D1)
+
+The same app runs as a Cloudflare Worker with a D1 database and Cloudflare Access in front. `core.js` is the runtime-neutral API (Web `Request` in, `Response` out) shared by `server.js` (Node) and `worker.js` (Workers). An instance is just a folder with a `wrangler.jsonc` that points at this repo; see `job-hunt-tracker-data-v2` for a working example and the deploy runbook. The Worker refuses all requests unless Cloudflare Access is configured (`access.js`). `ACCESS_AUD` may list several Access applications (comma-separated). A token with an `email` claim is a person; any other identity, such as an AI bot's Access service token, may only `POST /api/jobs/source` (`worker.js`). `scripts/export-sql.js` turns any backend into SQL you can load with `wrangler d1 execute`. NotebookLM features are local only.
+
 ## Data format
 
-One file per job in `DATA_DIR`, named `<id>.json`. See `data.example/` for samples. Files are pretty-printed with a trailing newline so diffs stay small.
+With `json` storage, one file per job in `DATA_DIR`, named `<id>.json`. The `sqlite` and `d1` backends store the same JSON per job in a `jobs(id, data)` table. See `data.example/` for samples. Files are pretty-printed with a trailing newline so diffs stay small.
 
 ## Development
 
