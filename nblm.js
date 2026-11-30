@@ -1,35 +1,52 @@
 // Client for the local NotebookLM bridge (bridge/app.py) + prompts for job matching and cover letters.
 
-// `process` is absent on plain Workers, where these features stay off.
-const env = globalThis.process?.env ?? {};
-const BRIDGE_URL = env.BRIDGE_URL || 'http://127.0.0.1:8000';
-// Optional: the NotebookLM features are disabled unless a notebook id is configured.
-export const NOTEBOOK_ID = env.NOTEBOOK_ID || '';
+// Config is passed in as `env`: process.env under Node, the vars and secrets object on Workers.
+//   NOTEBOOK_ID                              enables the features
+//   BRIDGE_URL                               default http://127.0.0.1:8000
+//   BRIDGE_CLIENT_ID, BRIDGE_CLIENT_SECRET   Cloudflare Access service token, for a bridge behind a tunnel
+export const nblmEnabled = (env) => Boolean(env.NOTEBOOK_ID);
 
-// NotebookLM keeps one running conversation per notebook, so serialize calls and make every prompt standalone.
-let queue = Promise.resolve();
+// Below Cloudflare's 125s proxy limit. The bridge gives up a little earlier (see bridge/app.py).
+const TIMEOUT_MS = 120_000;
 
-export function askNotebook(question) {
-  const run = async () => {
-    let res;
-    try {
-      res = await fetch(`${BRIDGE_URL}/notebooks/${NOTEBOOK_ID}/ask`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ question }),
-        signal: AbortSignal.timeout(180_000),
-      });
-    } catch (e) {
-      const down = e.cause?.code === 'ECONNREFUSED';
-      throw new Error(down ? 'NotebookLM bridge is not running (use `npm run start:all`)' : `NotebookLM bridge error: ${e.message}`);
-    }
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.detail || `NotebookLM bridge returned ${res.status}`);
-    return data.answer;
-  };
-  const p = queue.then(run, run);
-  queue = p.catch(() => {});
-  return p;
+const BUSY = 'NotebookLM is busy, try again shortly';
+const OFFLINE = 'NotebookLM bridge is offline';
+const SLOW = 'NotebookLM took too long to answer, try again';
+const REJECTED = 'The NotebookLM bridge rejected the credentials (check BRIDGE_CLIENT_ID and BRIDGE_CLIENT_SECRET)';
+// Used when the response has no `detail` from the bridge, i.e. it came from a proxy in front of it.
+const STATUS_ERRORS = { 301: REJECTED, 302: REJECTED, 401: REJECTED, 403: REJECTED, 429: BUSY, 502: OFFLINE, 504: SLOW, 524: SLOW, 530: OFFLINE };
+
+const bridgeError = (message, status) => Object.assign(new Error(message), { status });
+
+// The bridge answers one question at a time (NotebookLM keeps one running conversation per notebook, so every
+// prompt is also standalone). It refuses a second call with 429 instead of queueing it.
+export async function askNotebook(env, question) {
+  const headers = { 'content-type': 'application/json' };
+  if (env.BRIDGE_CLIENT_ID && env.BRIDGE_CLIENT_SECRET) {
+    headers['cf-access-client-id'] = env.BRIDGE_CLIENT_ID;
+    headers['cf-access-client-secret'] = env.BRIDGE_CLIENT_SECRET;
+  }
+  let res;
+  try {
+    res = await fetch(`${env.BRIDGE_URL || 'http://127.0.0.1:8000'}/notebooks/${env.NOTEBOOK_ID}/ask`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ question }),
+      redirect: 'manual', // an Access login redirect means the credentials were not accepted
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (e) {
+    if (e.name === 'TimeoutError') throw bridgeError(SLOW);
+    if (e.cause?.code === 'ECONNREFUSED') throw bridgeError(`${OFFLINE} (locally, use \`npm run start:all\`)`);
+    throw bridgeError(`NotebookLM bridge error: ${e.message}`);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = typeof data.detail === 'string' ? data.detail : '';
+    throw bridgeError(detail || STATUS_ERRORS[res.status] || `NotebookLM bridge returned ${res.status}`, res.status);
+  }
+  if (typeof data.answer !== 'string') throw bridgeError('NotebookLM bridge returned no answer');
+  return data.answer;
 }
 
 // NotebookLM reads the posting from the inline URL, so we send only the link (long pasted text trips its size limit).
