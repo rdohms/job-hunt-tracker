@@ -3,10 +3,12 @@ import { renderMarkdown, toggleTask } from './markdown.js';
 const app = document.getElementById('app');
 const toastEl = document.getElementById('toast');
 const LABELS = {
-  saved: 'Saved', outreach: 'Outreach', applied: 'Applied', screening: 'Screening',
+  sourced: 'Sourced', trash: 'Trash', saved: 'Saved', outreach: 'Outreach', applied: 'Applied', screening: 'Screening',
   interviewing: 'Interviewing', offer: 'Offer', rejected: 'Rejected',
 };
 const HELP = {
+  sourced: 'Found by an AI search, waiting for you to triage: save it or trash it.',
+  trash: 'Not interested. Kept so the same posting is never sourced again.',
   saved: 'Found it and interested. No work done yet.',
   outreach: 'Before applying: finding an internal referral or contact, and prepping (tailored resume, letter, company research).',
   applied: 'Application (or referral) submitted. Waiting to hear back.',
@@ -17,6 +19,8 @@ const HELP = {
 };
 // Statuses that share one board slot, stacked top to bottom, to keep the board narrow.
 const STACKS = [['screening', 'interviewing']];
+// These statuses have their own pages (#/sourced, #/trash) and never show on the board.
+const OFF_BOARD = ['sourced', 'trash'];
 const WORK_TYPES = ['', 'Remote', 'Hybrid', 'On-site'];
 
 let state = { statuses: [], rejectionReasons: [], features: {}, jobs: [] };
@@ -70,9 +74,14 @@ async function addUrl(url) {
   const placeholder = h('div', { class: 'card loading' }, h('div', { class: 'spinner' }), h('span', {}, `Scraping ${new URL(url).hostname}…`));
   $('.column[data-status="saved"] .cards')?.prepend(placeholder);
   try {
-    const { job, scrapeError } = await req('POST', '/jobs', { url });
-    state.jobs.unshift(job);
-    toast(scrapeError ? `Added, but scrape was partial (${scrapeError})` : `Added “${job.title}”`, !!scrapeError);
+    const { job, scrapeError, promoted } = await req('POST', '/jobs', { url });
+    if (promoted) {
+      state.jobs = state.jobs.map((j) => (j.id === job.id ? job : j));
+      toast(`Moved “${job.title}” to Saved`);
+    } else {
+      state.jobs.unshift(job);
+    }
+    if (!promoted) toast(scrapeError ? `Added, but scrape was partial (${scrapeError})` : `Added “${job.title}”`, !!scrapeError);
   } catch (e) {
     toast(e.status === 409 ? 'That job is already tracked' : e.message, true);
   }
@@ -109,7 +118,7 @@ document.addEventListener('drop', (e) => {
 
 function renderBoard() {
   const board = h('div', { class: 'board' });
-  for (const status of state.statuses) {
+  for (const status of state.statuses.filter((s) => !OFF_BOARD.includes(s))) {
     const jobs = state.jobs.filter((j) => j.status === status).sort((a, b) => a.order - b.order);
     const cards = h('div', { class: 'cards' }, jobs.map(card));
     const col = h(
@@ -127,8 +136,29 @@ function renderBoard() {
   app.replaceChildren(board);
 }
 
-function card(job) {
+const metaChips = (job) => {
   const meta = [job.workType, job.location, job.pay].filter(Boolean);
+  return meta.length ? h('div', { class: 'chips' }, meta.map((m) => h('span', { class: `chip ${m === job.workType ? 'wt-' + m.toLowerCase() : ''}` }, m))) : null;
+};
+
+// Moves a job to the top of another status and saves it.
+function moveTo(job, status) {
+  const order = Math.min(0, ...state.jobs.filter((j) => j.status === status).map((j) => j.order)) - 1;
+  return patch(job, { status, order });
+}
+
+const trashButton = (job, after) =>
+  h('button', {
+    class: 'trash-btn', title: 'Not interested: move to Trash', draggable: 'false',
+    onclick: async (e) => {
+      e.stopPropagation();
+      await moveTo(job, 'trash');
+      toast(`Moved “${job.title}” to Trash`);
+      after();
+    },
+  }, '🗑');
+
+function card(job) {
   return h(
     'article',
     {
@@ -143,10 +173,11 @@ function card(job) {
     },
     h('div', { class: 'card-title' }, job.title),
     h('div', { class: 'card-company' }, job.company),
-    meta.length && h('div', { class: 'chips' }, meta.map((m) => h('span', { class: `chip ${m === job.workType ? 'wt-' + m.toLowerCase() : ''}` }, m))),
+    metaChips(job),
     job.status === 'rejected' && job.rejectionReason && h('div', { class: 'reject-reason', title: job.rejectionNotes || '' }, `✕ ${job.rejectionReason}`),
     job.ats && h('div', { class: 'ats' }, job.ats),
     job.match && h('div', { class: `score-badge v-${job.match.verdict}`, title: `Match: ${job.match.verdict}` }, String(job.match.score)),
+    trashButton(job, render),
     h('button', {
       class: `referral-btn${job.referral ? ' on' : ''}`,
       title: job.referral ? 'Has an insider referral (click to unset)' : 'Mark as referred by an insider',
@@ -283,6 +314,7 @@ async function patch(job, changes, { debounce = 0 } = {}) {
     try {
       await req('PATCH', `/jobs/${job.id}`, changes);
       setSaveState('Saved');
+      updateNav();
     } catch (e) {
       setSaveState('Save failed');
       toast(e.message, true);
@@ -431,6 +463,10 @@ function renderDetail(id) {
       'div', { class: 'detail-bar' },
       h('a', { href: '#/', class: 'back' }, '← Board'),
       h('span', { id: 'save-state' }, ''),
+      job.status === 'sourced' && h('button', { onclick: async () => { await moveTo(job, 'saved'); renderDetail(job.id); } }, '★ Save'),
+      job.status === 'trash'
+        ? h('button', { class: 'secondary', onclick: async () => { await moveTo(job, 'saved'); renderDetail(job.id); } }, 'Restore')
+        : h('button', { class: 'secondary', onclick: async () => { await moveTo(job, 'trash'); toast(`Moved “${job.title}” to Trash`); location.hash = '#/'; } }, '🗑 Not interested'),
       rescrapeButton(job),
       h('button', {
         class: 'danger',
@@ -443,6 +479,7 @@ function renderDetail(id) {
       }, 'Delete')
     ),
     titleInput,
+    job.sourceNote && h('p', { class: 'source-note' }, h('strong', {}, 'Why it was sourced: '), job.sourceNote),
     h('div', { class: 'sub' }, h('a', { href: job.url, target: '_blank', rel: 'noopener' }, job.url)),
     h(
       'div', { class: 'fields' },
@@ -478,10 +515,79 @@ function renderDetail(id) {
 
 /* ---------- Routing ---------- */
 
-function render() {
-  const m = /^#\/job\/([\w-]+)/.exec(location.hash);
-  m ? renderDetail(m[1]) : renderBoard();
+/* ---------- Sourced + Trash pages ---------- */
+
+const countOf = (status) => state.jobs.filter((j) => j.status === status).length;
+
+function updateNav() {
+  for (const s of OFF_BOARD) {
+    const link = $(`#nav-${s}`);
+    link.querySelector('.count').textContent = countOf(s);
+    link.classList.toggle('active', location.hash === `#/${s}`);
+  }
 }
+
+const EMPTY = {
+  sourced: 'Nothing sourced yet. AI agents can add jobs here with POST /api/jobs/source (see the README).',
+  trash: 'Trash is empty.',
+};
+
+function renderList(status) {
+  const jobs = state.jobs.filter((j) => j.status === status).sort((a, b) => a.order - b.order);
+  const rows = jobs.map((job) =>
+    h('article', { class: 'row-card' },
+      h('div', { class: 'rc-main', onclick: () => (location.hash = `#/job/${job.id}`) },
+        h('div', { class: 'card-title' }, job.title),
+        h('div', { class: 'card-company' }, job.company),
+        metaChips(job),
+        job.sourceNote && h('p', { class: 'source-note' }, job.sourceNote)),
+      h('div', { class: 'rc-actions' },
+        h('button', {
+          class: status === 'sourced' ? '' : 'secondary',
+          onclick: async () => { await moveTo(job, 'saved'); toast(`Moved “${job.title}” to Saved`); render(); },
+        }, status === 'sourced' ? '★ Save' : 'Restore'),
+        status === 'sourced'
+          ? h('button', {
+              class: 'secondary',
+              onclick: async () => { await moveTo(job, 'trash'); toast(`Moved “${job.title}” to Trash`); render(); },
+            }, '🗑 Trash')
+          : h('button', {
+              class: 'danger',
+              onclick: async () => {
+                if (!confirm(`Delete “${job.title}” forever? It could be sourced again.`)) return;
+                await req('DELETE', `/jobs/${job.id}`);
+                state.jobs = state.jobs.filter((j) => j.id !== job.id);
+                render();
+              },
+            }, 'Delete'),
+        h('a', { href: job.url, target: '_blank', rel: 'noopener' }, 'Open ↗'))));
+  app.replaceChildren(h('div', { class: 'list-page' },
+    h('h2', { title: HELP[status] }, LABELS[status], h('span', { class: 'count' }, String(jobs.length))),
+    h('p', { class: 'muted' }, HELP[status]),
+    rows.length ? rows : h('p', { class: 'muted empty' }, EMPTY[status])));
+}
+
+function render() {
+  updateNav();
+  const m = /^#\/job\/([\w-]+)/.exec(location.hash);
+  const list = /^#\/(sourced|trash)$/.exec(location.hash);
+  if (m) renderDetail(m[1]);
+  else if (list) renderList(list[1]);
+  else renderBoard();
+}
+
+// Jobs can arrive from an AI while the tab is open: refresh when returning to it and every 30s,
+// but never while editing a job, dragging, or in a dialog.
+async function refresh() {
+  if (document.hidden || /^#\/job\//.test(location.hash)) return;
+  if (document.querySelector('.card.dragging, .card.loading, dialog[open]')) return;
+  try {
+    await load();
+    render();
+  } catch {}
+}
+window.addEventListener('focus', refresh);
+setInterval(refresh, 30000);
 
 window.addEventListener('hashchange', render);
 await load();

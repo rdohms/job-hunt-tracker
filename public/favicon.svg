@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <style>
+    .bg { fill: #4f46e5; }
+    .bar { fill: #fff; }
+    .dim { fill: #fff; opacity: .55; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #8b87ff; }
+      .bar { fill: #14161a; }
+      .dim { fill: #14161a; opacity: .5; }
+    }
+  </style>
+  <rect class="bg" width="32" height="32" rx="7"/>
+  <rect class="bar" x="6" y="7" width="5.5" height="18" rx="1.6"/>
+  <rect class="bar" x="13.25" y="7" width="5.5" height="12" rx="1.6"/>
+  <rect class="dim" x="20.5" y="7" width="5.5" height="7" rx="1.6"/>
+</svg>

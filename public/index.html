@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Job Tracker</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -13,6 +14,10 @@
       <input id="add-url" type="url" placeholder="Paste a job URL and press Enter…" autocomplete="off" required>
       <button type="submit">Add</button>
     </form>
+    <nav>
+      <a href="#/sourced" id="nav-sourced">Sourced <span class="count">0</span></a>
+      <a href="#/trash" id="nav-trash">Trash <span class="count">0</span></a>
+    </nav>
   </header>
   <div id="toast" hidden></div>
   <main id="app"></main>

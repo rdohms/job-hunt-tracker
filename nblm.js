@@ -1,8 +1,10 @@
 // Client for the local NotebookLM bridge (bridge/app.py) + prompts for job matching and cover letters.
 
-const BRIDGE_URL = process.env.BRIDGE_URL || 'http://127.0.0.1:8000';
+// `process` is absent on plain Workers, where these features stay off.
+const env = globalThis.process?.env ?? {};
+const BRIDGE_URL = env.BRIDGE_URL || 'http://127.0.0.1:8000';
 // Optional: the NotebookLM features are disabled unless a notebook id is configured.
-export const NOTEBOOK_ID = process.env.NOTEBOOK_ID || '';
+export const NOTEBOOK_ID = env.NOTEBOOK_ID || '';
 
 // NotebookLM keeps one running conversation per notebook, so serialize calls and make every prompt standalone.
 let queue = Promise.resolve();
