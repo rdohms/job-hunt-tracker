@@ -140,3 +140,6 @@ header nav a.active { font-weight: 600; }
 /* Stacked columns share one board slot */
 .stack { flex: 0 0 272px; display: flex; flex-direction: column; gap: 12px; }
 .stack .column { flex: none; }
+
+.company-brief p { margin: 6px 0 0; }
+.match > button { margin-top: 8px; }

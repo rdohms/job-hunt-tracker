@@ -47,6 +47,15 @@ Title, company, recruitment system (Greenhouse, Lever, Ashby, Workday, LinkedIn 
 
 Scraping is best effort. Anything it misses is editable on the job page.
 
+## Company info
+
+With `OPENWEBNINJA_API_KEY` set (a subscription to OpenWeb Ninja's [Glassdoor Company Data API](https://www.openwebninja.com/api/company-database)), every new job, pasted or sourced, gets a short company summary. Lookups happen automatically only when a job is first added (not on re-scrape, edits or promotion), to protect the quota. The summary has a description, industry, HQ country, size and Glassdoor rating. It shows on the job page and on Sourced cards.
+
+- Only an exact company name match is used (ignoring case, punctuation and suffixes such as Inc or GmbH). Otherwise nothing is shown; correct the name on the job page and look it up again.
+- The result is stored on the job and reused for other jobs at the same company. The quota is billed per company record returned, up to 3 per lookup.
+- A failed lookup never blocks adding a job. Fill gaps later with the button on the job page, or for all jobs with `node scripts/enrich.js` (`--dry-run` to count first).
+- The company name is sent to OpenWeb Ninja. On Workers, set the key with `wrangler secret put OPENWEBNINJA_API_KEY`.
+
 ## Configuration
 
 Settings come from environment variables, or from a `.env` file in the directory you launch from (see `.env.example`). Real environment variables win over the file.
@@ -57,6 +66,7 @@ Settings come from environment variables, or from a `.env` file in the directory
 | `DATA_DIR` | `./data` | Folder holding the job JSON files (`json`), and the default home of `jobs.db` (`sqlite`). Relative paths resolve from where you launch. |
 | `SQLITE_PATH` | `<DATA_DIR>/jobs.db` | SQLite database file |
 | `CF_ACCOUNT_ID`, `D1_DATABASE_ID`, `CF_API_TOKEN` | empty | Cloudflare D1 credentials (token needs D1 Edit) |
+| `OPENWEBNINJA_API_KEY` | empty | Enables [company info](#company-info) when set |
 | `PORT` | `3000` | Web UI port |
 | `NOTEBOOK_ID` | empty | Enables the NotebookLM features when set |
 | `BRIDGE_PORT` | `8000` | NotebookLM bridge port |
