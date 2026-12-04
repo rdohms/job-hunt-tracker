@@ -1,6 +1,7 @@
 // Runtime-neutral API: takes a Web `Request`, returns a `Response`. Shared by the Node server (server.js)
 // and the Cloudflare Worker (worker.js). No Node-only imports here.
 import { scrape, detectAts } from './scraper.js';
+import { attachCompany, companyEnabled, companyKey } from './company.js';
 import { nblmEnabled, askNotebook, matchPrompt, letterPrompt, parseMatch } from './nblm.js';
 
 // `sourced` (found by an AI, awaiting triage) and `trash` (not interested) live outside the main board; the UI gives them their own pages.
@@ -45,7 +46,7 @@ const parseHttpUrl = (v) => {
 // Creates a job at the top of `status` and appends it to `all` (the caller's snapshot of every job, so a batch
 // needs a single read). `given` holds caller-supplied fields and wins over scraped ones; the page is only
 // scraped when title or company is missing. Returns { existing } if the URL is already tracked.
-async function addJob(store, all, href, status, given = {}) {
+async function addJob(env, store, all, href, status, given = {}) {
   const existing = all.find((j) => j.url === href);
   if (existing) return { existing };
   const scraped = text(given.title, 1) && text(given.company, 1) ? {} : await scrape(href);
@@ -70,9 +71,10 @@ async function addJob(store, all, href, status, given = {}) {
     appliedAt: null,
   };
   if (given.sourceNote) job.sourceNote = text(given.sourceNote, 2000);
+  const companyError = await attachCompany(env, job, all);
   await store.put(job);
   all.push(job);
-  return { job, scrapeError: scraped.error };
+  return { job, scrapeError: scraped.error, companyError };
 }
 
 async function route(req, store, env) {
@@ -85,7 +87,7 @@ async function route(req, store, env) {
     // Optional ?status=sourced,saved filter (handy for an AI checking what is already tracked).
     const only = url.searchParams.get('status')?.split(',').filter(Boolean);
     const jobs = sortJobs(await store.list()).filter((j) => !only?.length || only.includes(j.status));
-    return send(200, { statuses: STATUSES, rejectionReasons: REJECTION_REASONS, features: { notebooklm: nblmEnabled(env) }, jobs });
+    return send(200, { statuses: STATUSES, rejectionReasons: REJECTION_REASONS, features: { notebooklm: nblmEnabled(env), company: companyEnabled(env) }, jobs });
   }
 
   // Manual add from the UI (paste a URL): lands in `saved`. If the job was sourced or trashed earlier, the user
@@ -94,7 +96,7 @@ async function route(req, store, env) {
     const href = parseHttpUrl((await readBody(req)).url);
     if (!href) return send(400, { error: 'Invalid URL' });
     const all = await store.list();
-    const { job, existing, scrapeError } = await addJob(store, all, href, 'saved');
+    const { job, existing, scrapeError } = await addJob(env, store, all, href, 'saved');
     if (!existing) return send(201, { job, scrapeError });
     if (existing.status !== 'sourced' && existing.status !== 'trash') return send(409, { error: 'Already tracked', job: existing });
     Object.assign(existing, { status: 'saved', order: topOrder(all, 'saved'), updatedAt: new Date().toISOString() });
@@ -124,7 +126,7 @@ async function route(req, store, env) {
         continue;
       }
       try {
-        const { job, existing, scrapeError } = await addJob(store, all, href, 'sourced', item);
+        const { job, existing, scrapeError } = await addJob(env, store, all, href, 'sourced', item);
         results.push(existing ? { result: 'duplicate', url: href, job: existing } : { result: 'created', url: href, job, scrapeError });
       } catch (e) {
         results.push({ result: 'error', url: href, error: e.message });
@@ -165,10 +167,26 @@ async function route(req, store, env) {
   // Re-run the scraper; overwrite only fields it actually found. Notes/status/referral are never touched.
   if (req.method === 'POST' && sub === 'rescrape') {
     const scraped = await scrape(job.url);
+    const before = companyKey(job.company);
     for (const k of SCRAPED) if (scraped[k]) job[k] = scraped[k];
+    if (companyKey(job.company) !== before) delete job.companyInfo;
     job.updatedAt = new Date().toISOString();
     await store.put(job);
     return send(200, { job, scrapeError: scraped.error });
+  }
+
+  // (Re)look up the company. A failure leaves the stored info untouched.
+  if (req.method === 'POST' && sub === 'company') {
+    if (!companyEnabled(env)) return send(501, { error: 'Company lookup is not configured (set OPENWEBNINJA_API_KEY)' });
+    if (!companyKey(job.company)) return send(400, { error: 'This job has no company name' });
+    const found = { ...job };
+    const error = await attachCompany(env, found, [], { force: true });
+    if (error) return send(502, { error });
+    // Re-read so edits made while looking up aren't clobbered.
+    job = (await store.get(id)) ?? job;
+    Object.assign(job, { companyInfo: found.companyInfo, updatedAt: new Date().toISOString() });
+    await store.put(job);
+    return send(200, { job });
   }
 
   // NotebookLM-backed features (local bridge only). Failures leave the job untouched.
@@ -197,7 +215,10 @@ async function route(req, store, env) {
 
   if (req.method === 'PATCH') {
     const body = await readBody(req);
+    const before = companyKey(job.company);
     for (const k of EDITABLE) if (k in body) job[k] = body[k];
+    // A corrected company name makes the stored company info wrong.
+    if (companyKey(job.company) !== before) delete job.companyInfo;
     if (!STATUSES.includes(job.status)) return send(400, { error: 'Invalid status' });
     job.updatedAt = new Date().toISOString();
     await store.put(job);

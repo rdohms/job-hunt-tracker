@@ -158,6 +158,83 @@ const trashButton = (job, after) =>
     },
   }, '🗑');
 
+const regionNames = new Intl.DisplayNames(['en'], { type: 'region' });
+const countryName = (code) => {
+  try {
+    return regionNames.of(code);
+  } catch {
+    return code;
+  }
+};
+
+const ratingText = (c) => c.rating && `★ ${c.rating.toFixed(1)} on Glassdoor (${c.reviewCount.toLocaleString('en')} reviews)`;
+
+// One line of company facts: segment, HQ country, size, rating.
+function companyFacts(c) {
+  return [c.industry, c.hqCountry && `HQ: ${countryName(c.hqCountry)}`, c.size, ratingText(c)].filter(Boolean).join(' · ');
+}
+
+// Glassdoor overview URLs carry the employer id, plus the position of the name inside the slug.
+function glassdoorUrl(c) {
+  const slug = c.name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'company';
+  return `https://www.glassdoor.com/Overview/Working-at-${slug}-EI_IE${encodeURIComponent(c.glassdoorId)}.11,${11 + slug.length}.htm`;
+}
+
+// The matched name and links, to spot a lookup that picked the wrong company.
+function companyLinks(c) {
+  const link = (href, label) => h('a', { href, target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, label);
+  return h('p', { class: 'muted' },
+    `Matched “${c.name}”`,
+    c.glassdoorId && [' · ', link(glassdoorUrl(c), 'Glassdoor')],
+    c.website && [' · ', link(c.website, 'Website')]);
+}
+
+function companySummary(job) {
+  const c = job.companyInfo;
+  if (c?.status !== 'found') return null;
+  return h('div', { class: 'company-brief' },
+    c.summary && h('p', {}, c.summary),
+    h('p', { class: 'muted' }, companyFacts(c)),
+    companyLinks(c));
+}
+
+function companyPanel(job) {
+  const c = job.companyInfo;
+  const found = c?.status === 'found';
+  const percent = (v) => `${Math.round(v * 100)}%`;
+  const extra = found && [
+    c.founded && `Founded ${c.founded}`,
+    c.recommend && `${percent(c.recommend)} recommend to a friend`,
+    c.workLife && `Work-life balance ${c.workLife.toFixed(1)}`,
+  ].filter(Boolean).join(' · ');
+  const btn = state.features?.company && h('button', { class: 'secondary' }, c ? '↻ Refresh company info' : 'Look up company');
+  if (btn) {
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      btn.textContent = 'Looking up…';
+      try {
+        const { job: fresh } = await req('POST', `/jobs/${job.id}/company`);
+        job.companyInfo = fresh.companyInfo;
+        if (location.hash === `#/job/${job.id}`) renderDetail(job.id);
+      } catch (e) {
+        toast(e.message, true);
+        renderDetail(job.id);
+      }
+    });
+  }
+  if (!c && !btn) return null;
+  return h('div', {},
+    h('h3', {}, 'Company'),
+    h('div', { class: 'match' },
+      found
+        ? h('div', {},
+            companySummary(job),
+            extra && h('p', { class: 'muted' }, extra),
+            h('p', { class: 'muted' }, `Looked up ${new Date(c.at).toLocaleDateString()}`))
+        : h('p', { class: 'muted' }, c ? `No confident match for “${c.query}”. Correct the company name and look it up again.` : 'No company info yet.'),
+      btn));
+}
+
 function card(job) {
   return h(
     'article',
@@ -298,8 +375,10 @@ function field(label, key, job, opts = {}) {
     ? h('select', {}, opts.options.map(([v, l]) => h('option', { value: v, selected: v === job[key] }, l)))
     : h('input', { type: 'text', value: job[key] || '', placeholder: opts.placeholder || '' });
   const save = async () => {
+    const renamed = key === 'company' && input.value !== job.company;
+    if (renamed) delete job.companyInfo; // the server drops it too
     await patch(job, { [key]: input.value });
-    if (key === 'status') renderDetail(job.id); // shows/hides the rejection section
+    if (key === 'status' || renamed) renderDetail(job.id); // shows/hides the rejection and company sections
   };
   input.addEventListener(opts.options ? 'change' : 'blur', save);
   if (!opts.options) input.addEventListener('keydown', (e) => e.key === 'Enter' && input.blur());
@@ -337,7 +416,7 @@ function rescrapeButton(job) {
     btn.textContent = 'Scraping…';
     try {
       const { job: fresh, scrapeError } = await req('POST', `/jobs/${job.id}/rescrape`);
-      for (const k of ['title', 'company', 'ats', 'pay', 'workType', 'location', 'description']) job[k] = fresh[k];
+      for (const k of ['title', 'company', 'ats', 'pay', 'workType', 'location', 'description', 'companyInfo']) job[k] = fresh[k];
       toast(scrapeError ? `Partial re-scrape (${scrapeError})` : 'Re-scraped', !!scrapeError);
       if (location.hash === `#/job/${job.id}`) renderDetail(job.id);
     } catch (e) {
@@ -495,6 +574,7 @@ function renderDetail(id) {
           h('span', { class: 'slider' }), h('span', { class: 'switch-label' }, '🤝 Someone is recommending me')))
     ),
     rejectionSection(job),
+    companyPanel(job),
     ai && h('h3', {}, 'Match'),
     ai && matchPanel(job),
     h('h3', {}, 'Cover letter'),
@@ -540,6 +620,7 @@ function renderList(status) {
         h('div', { class: 'card-title' }, job.title),
         h('div', { class: 'card-company' }, job.company),
         metaChips(job),
+        companySummary(job),
         job.sourceNote && h('p', { class: 'source-note' }, job.sourceNote)),
       h('div', { class: 'rc-actions' },
         h('button', {
