@@ -167,20 +167,31 @@ const countryName = (code) => {
   }
 };
 
-// Glassdoor rating colored by level. Fewer than 10 reviews is too thin to color: the average means little.
+// Fewer than 10 reviews is too thin to color a score: it means little.
 const MIN_REVIEWS = 10;
+const tone = (c, value, good, ok) => (c.reviewCount < MIN_REVIEWS ? 'thin' : value >= good ? 'high' : value >= ok ? 'mid' : 'low');
+
+// The headline: share of reviewers who would recommend the employer to a friend. Green at 70%+, red below 55%.
+function recommendChip(c) {
+  if (!c.recommend) return null;
+  return h('span', { class: `chip rating r-${tone(c, c.recommend, 0.7, 0.55)}`, title: `${Math.round(c.recommend * 100)}% of Glassdoor reviewers would recommend it to a friend (${c.reviewCount.toLocaleString('en')} reviews)` },
+    `👍 ${Math.round(c.recommend * 100)}% `, h('small', {}, 'recommend'));
+}
+
+// The star rating. Colored only when there is no recommend figure to lead with.
 function ratingChip(c) {
   if (!c.rating) return null;
-  const level = c.reviewCount < MIN_REVIEWS ? 'thin' : c.rating >= 4 ? 'high' : c.rating >= 3 ? 'mid' : 'low';
-  return h('span', { class: `chip rating r-${level}`, title: `${c.rating.toFixed(1)} out of 5 on Glassdoor, ${c.reviewCount.toLocaleString('en')} reviews` },
+  const cls = c.recommend ? 'r-plain' : `r-${tone(c, c.rating, 4, 3)}`;
+  return h('span', { class: `chip rating ${cls}`, title: `${c.rating.toFixed(1)} out of 5 on Glassdoor, ${c.reviewCount.toLocaleString('en')} reviews` },
     `★ ${c.rating.toFixed(1)} `, h('small', {}, `(${c.reviewCount.toLocaleString('en')})`));
 }
 
-// Pills for the company's rating, segment, HQ country and size. `compact` (narrow board cards) keeps just the rating and segment.
+// Pills for the company's recommend share, rating, segment, HQ country and size. `compact` (narrow board cards) leaves out country and size.
 function companyChips(job, { compact = false } = {}) {
   const c = job.companyInfo;
   if (c?.status !== 'found') return null;
   const pills = [
+    recommendChip(c),
     ratingChip(c),
     c.industry && h('span', { class: 'chip co', title: 'Industry' }, c.industry),
     !compact && c.hqCountry && h('span', { class: 'chip co', title: 'HQ country' }, `📍 ${countryName(c.hqCountry)}`),
@@ -216,10 +227,8 @@ function companySummary(job) {
 function companyPanel(job) {
   const c = job.companyInfo;
   const found = c?.status === 'found';
-  const percent = (v) => `${Math.round(v * 100)}%`;
   const extra = found && [
     c.founded && `Founded ${c.founded}`,
-    c.recommend && `${percent(c.recommend)} recommend to a friend`,
     c.workLife && `Work-life balance ${c.workLife.toFixed(1)}`,
   ].filter(Boolean).join(' · ');
   const btn = state.features?.company && h('button', { class: 'secondary' }, c ? '↻ Refresh company info' : 'Look up company');

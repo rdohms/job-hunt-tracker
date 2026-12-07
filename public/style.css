@@ -153,3 +153,5 @@ header nav a.active { font-weight: 600; }
   .chip.r-high { color: #4ade80; } .chip.r-mid { color: #fbbf24; } .chip.r-low { color: #f87171; }
 }
 .card .chip.co { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip.r-plain { background: transparent; color: var(--muted); border-color: var(--border); font-weight: 400; }
+.chip.r-plain small { opacity: 1; }
