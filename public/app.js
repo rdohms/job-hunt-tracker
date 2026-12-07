@@ -167,11 +167,26 @@ const countryName = (code) => {
   }
 };
 
-const ratingText = (c) => c.rating && `★ ${c.rating.toFixed(1)} on Glassdoor (${c.reviewCount.toLocaleString('en')} reviews)`;
+// Glassdoor rating colored by level. Fewer than 10 reviews is too thin to color: the average means little.
+const MIN_REVIEWS = 10;
+function ratingChip(c) {
+  if (!c.rating) return null;
+  const level = c.reviewCount < MIN_REVIEWS ? 'thin' : c.rating >= 4 ? 'high' : c.rating >= 3 ? 'mid' : 'low';
+  return h('span', { class: `chip rating r-${level}`, title: `${c.rating.toFixed(1)} out of 5 on Glassdoor, ${c.reviewCount.toLocaleString('en')} reviews` },
+    `★ ${c.rating.toFixed(1)} `, h('small', {}, `(${c.reviewCount.toLocaleString('en')})`));
+}
 
-// One line of company facts: segment, HQ country, size, rating.
-function companyFacts(c) {
-  return [c.industry, c.hqCountry && `HQ: ${countryName(c.hqCountry)}`, c.size, ratingText(c)].filter(Boolean).join(' · ');
+// Pills for the company's rating, segment, HQ country and size. `compact` (narrow board cards) keeps just the rating and segment.
+function companyChips(job, { compact = false } = {}) {
+  const c = job.companyInfo;
+  if (c?.status !== 'found') return null;
+  const pills = [
+    ratingChip(c),
+    c.industry && h('span', { class: 'chip co', title: 'Industry' }, c.industry),
+    !compact && c.hqCountry && h('span', { class: 'chip co', title: 'HQ country' }, `📍 ${countryName(c.hqCountry)}`),
+    !compact && c.size && h('span', { class: 'chip co', title: 'Company size' }, c.size),
+  ].filter(Boolean);
+  return pills.length ? h('div', { class: 'chips company-chips' }, pills) : null;
 }
 
 // Glassdoor overview URLs carry the employer id, plus the position of the name inside the slug.
@@ -194,7 +209,7 @@ function companySummary(job) {
   if (c?.status !== 'found') return null;
   return h('div', { class: 'company-brief' },
     c.summary && h('p', {}, c.summary),
-    h('p', { class: 'muted' }, companyFacts(c)),
+    companyChips(job),
     companyLinks(c));
 }
 
@@ -251,6 +266,7 @@ function card(job) {
     h('div', { class: 'card-title' }, job.title),
     h('div', { class: 'card-company' }, job.company),
     metaChips(job),
+    companyChips(job, { compact: true }),
     job.status === 'rejected' && job.rejectionReason && h('div', { class: 'reject-reason', title: job.rejectionNotes || '' }, `✕ ${job.rejectionReason}`),
     job.ats && h('div', { class: 'ats' }, job.ats),
     job.match && h('div', { class: `score-badge v-${job.match.verdict}`, title: `Match: ${job.match.verdict}` }, String(job.match.score)),
