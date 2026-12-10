@@ -2,6 +2,7 @@
 // and the Cloudflare Worker (worker.js). No Node-only imports here.
 import { scrape, detectAts, parseText, companyFromHost } from './scraper.js';
 import { attachCompany, companyEnabled, companyKey } from './company.js';
+import { publicPostingUrl } from './public-posting.js';
 import { nblmEnabled, askNotebook, matchPrompt, letterPrompt, parseMatch } from './nblm.js';
 
 // `sourced` (found by an AI, awaiting triage) and `trash` (not interested) live outside the main board; the UI gives them their own pages.
@@ -225,9 +226,9 @@ async function route(req, store, env) {
     try {
       let result;
       if (sub === 'match') {
-        result = parseMatch(await askNotebook(env, matchPrompt(job)));
+        result = parseMatch(await askNotebook(env, matchPrompt(job, publicPostingUrl(env, job))));
       } else {
-        result = (await askNotebook(env, letterPrompt(job))).trim();
+        result = (await askNotebook(env, letterPrompt(job, publicPostingUrl(env, job)))).trim();
         if (!result) throw new Error('NotebookLM returned an empty letter');
       }
       // The call can take a while; re-read so edits made meanwhile (notes etc.) aren't clobbered.

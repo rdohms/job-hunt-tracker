@@ -50,25 +50,28 @@ export async function askNotebook(env, question) {
 }
 
 // NotebookLM reads the posting from the inline URL, so we send only the link (long pasted text trips its size limit).
-const jobBlock = (job) => job.url;
+// When a public copy of the posting is configured (see public-posting.js), it is offered as a fallback for pages
+// NotebookLM cannot read, such as ones rendered by JavaScript.
+const jobBlock = (job, copyUrl = '') =>
+  copyUrl ? `${job.url}\n\nIf you cannot read the posting at the URL above, use this copy of the same posting instead:\n${copyUrl}` : job.url;
 
 const STANDALONE =
   'This is a standalone task: ignore any other jobs discussed earlier in this conversation. ' +
   "Base everything on the candidate's real background in this notebook's sources (resume etc.) and never invent experience.";
 
-export const matchPrompt = (job) => `${STANDALONE}
+export const matchPrompt = (job, copyUrl) => `${STANDALONE}
 
 Evaluate how well the candidate fits the job posting at this URL.
 Respond with ONLY a JSON object (no markdown fences, no commentary) with exactly these keys:
 {"score": integer 0-100, "verdict": "strong" | "maybe" | "weak", "summary": "max 2 sentences", "strengths": [short strings], "gaps": [short strings], "redFlags": [short strings about the posting: seniority/pay/location/stack mismatches, or empty]}
 
-${jobBlock(job)}`;
+${jobBlock(job, copyUrl)}`;
 
-export const letterPrompt = (job) => `${STANDALONE}
+export const letterPrompt = (job, copyUrl) => `${STANDALONE}
 
 Write a short, objective cover letter for the job posting at this URL: 150-200 words, at most 3 short paragraphs. Plain factual tone, no flattery, buzzwords or filler. Lead with the most relevant concrete experience and results for this role. Use "Hiring Team" if no name is known. Output ONLY the letter text.
 
-${jobBlock(job)}`;
+${jobBlock(job, copyUrl)}`;
 
 export function parseMatch(answer) {
   const text = String(answer).replace(/```(?:json)?/gi, '');

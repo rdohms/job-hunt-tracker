@@ -151,6 +151,15 @@ node scripts/migrate.js json sqlite   # or: json d1, sqlite d1, ...
 
 The same app runs as a Cloudflare Worker with a D1 database and Cloudflare Access in front. `core.js` is the runtime-neutral API (Web `Request` in, `Response` out) shared by `server.js` (Node) and `worker.js` (Workers). An instance is just a folder with a `wrangler.jsonc` that points at this repo; see `job-hunt-tracker-data-v2` for a working example and the deploy runbook. The Worker refuses all requests unless Cloudflare Access is configured (`access.js`). `ACCESS_AUD` may list several Access applications (comma-separated). A token with an `email` claim is a person; any other identity, such as an AI bot's Access service token, may only `POST /api/jobs/source` (`worker.js`). `scripts/export-sql.js` turns any backend into SQL you can load with `wrangler d1 execute`. NotebookLM features are off unless configured (see below).
 
+### Public posting copy for NotebookLM
+
+NotebookLM can't read some posting pages (JavaScript-rendered ones such as Ashby's), although the scraper gets the content through the ATS's public API. Set `PUBLIC_POSTING_BASE` (the Worker's https origin) and the Worker serves the scraped text of every job at `/p/<job id>`: a plain HTML page with the title, company, location, work type, pay, recruitment system, original URL and description, and nothing else (no notes, status, match, letter or company info). Match and cover-letter prompts then add "if you cannot read the posting at the URL above, use this copy" with that link, for jobs that have a description. A job without a description is not offered.
+
+- Off unless the variable is set; then `/p/<id>` answers 404 for everything else.
+- **Anyone with the link can read the posting**, so this also publishes text you pasted by hand from behind a login. The id is a random UUID, so links can't be guessed. Unset the variable to switch it off.
+- The route must be reachable without Cloudflare Access: add an Access application for `<worker host>/p/*` with a **Bypass** policy for everyone (the Worker itself only serves `GET /p/<uuid>`).
+- It only exists on the Worker. A local server can use it as well by setting `PUBLIC_POSTING_BASE` to the Worker's origin, so its prompts include the link.
+
 ### NotebookLM from the Worker
 
 The bridge needs Python and your Google session, so it can't run on Workers. To use the features on a deployed instance, keep the bridge on your own machine and expose it through a Cloudflare Tunnel. Set `NOTEBOOK_ID` and `BRIDGE_URL` as Worker vars, and `BRIDGE_CLIENT_ID` and `BRIDGE_CLIENT_SECRET` with `wrangler secret put`. They only work while that machine and the bridge are up.
