@@ -33,6 +33,7 @@ npm start                   # http://localhost:3000
 - **Sourced and Trash (off the board):** two more statuses have their own pages, linked in the header with counts. **Sourced** is an inbox for jobs an AI found for you (see [Sourcing API](#sourcing-api)); Save moves one to the board's Saved column, Trash discards it. **Trash** holds jobs you're not interested in; every card and job page has a 🗑 button. Trashed jobs are kept, so the same posting is never sourced twice, and can be restored or deleted for good. Pasting a URL always lands in **Saved**, and re-adding a sourced or trashed URL promotes it to Saved.
 - **Open it:** click a card for the full page. Fields autosave. Notes are inline Markdown: click to edit, Esc or Cmd+Enter to render. `- [ ]` task checkboxes can be ticked directly.
 - **Re-scrape:** the job page has a button to re-fetch scraped fields. Notes, status and referral are kept.
+- **Paste the posting:** when scraping fails (login walls, blocked pages), open the **Scraped description** box at the bottom of the job page, paste the posting text and click **Extract from this text**. The text becomes the description, and pay, work type and location are filled in from it; the title and company are only set if they are empty or placeholders. The job page's other fields stay editable by hand. This does not look up the company, and NotebookLM still reads the job URL, not the pasted text.
 - **Insider referral:** a 🤝 toggle on each card and job page.
 
 ### What gets scraped

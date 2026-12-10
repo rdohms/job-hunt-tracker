@@ -541,6 +541,31 @@ function matchPanel(job) {
   );
 }
 
+// The scraped posting text, editable. Open (with a hint) when scraping found nothing, so the text can be pasted in.
+function postingBox(job) {
+  const failed = !job.description || job.title === 'Untitled role';
+  const area = h('textarea', { class: 'posting', rows: 12, spellcheck: 'false', placeholder: 'Paste the job posting text here…' });
+  area.value = job.description || '';
+  const btn = h('button', { class: 'secondary', title: 'Save this text as the description and fill in pay, work type, location and, if missing, title and company from it' }, 'Extract from this text');
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    btn.textContent = 'Extracting…';
+    try {
+      const { job: fresh, filled } = await req('POST', `/jobs/${job.id}/parse`, { text: area.value });
+      for (const k of ['title', 'company', 'pay', 'workType', 'location', 'description', 'companyInfo']) job[k] = fresh[k];
+      toast(filled.length ? `Filled in: ${filled.join(', ')}` : 'Saved the text; nothing new to fill in');
+      renderDetail(job.id);
+    } catch (e) {
+      toast(e.message, true);
+      btn.disabled = false;
+      btn.textContent = 'Extract from this text';
+    }
+  });
+  return h('details', { class: 'desc', open: failed },
+    h('summary', {}, failed ? 'Scraped description: empty or partial, paste the posting here' : 'Scraped description'),
+    area, h('div', { class: 'row' }, btn));
+}
+
 function renderDetail(id) {
   const job = state.jobs.find((j) => j.id === id);
   if (!job) {
@@ -556,9 +581,7 @@ function renderDetail(id) {
   const notes = mdEditor(job, 'notes', 'Click to add notes (Markdown supported)…');
   const letter = mdEditor(job, 'coverLetter', 'No cover letter yet. Generate one, or click to write your own…', { minHeight: 160 });
 
-  const desc = job.description
-    ? h('details', { class: 'desc' }, h('summary', {}, 'Scraped description'), h('pre', {}, job.description))
-    : null;
+  const desc = postingBox(job);
 
   const page = h(
     'div',
