@@ -236,7 +236,7 @@ async function atsApi(url) {
 
 const titleCase = (s) => s.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
-function companyFromHost(url) {
+export function companyFromHost(url) {
   const u = new URL(url);
   const parts = u.hostname.replace(/^www\./, '').split('.');
   if (/^(jobs|boards|careers|apply)$/.test(parts[0]) && parts.length > 2) {
@@ -245,6 +245,30 @@ function companyFromHost(url) {
     if (seg) return titleCase(seg);
   }
   return titleCase(parts.length > 2 ? parts[parts.length - 2] : parts[0]);
+}
+
+// For when scraping failed and the posting text was pasted in by hand. Same text heuristics as scrape(); anything
+// not found stays empty. The title and company guesses are weak (first line of the paste, or a "Company:" line).
+export function parseText(raw) {
+  const text = String(raw || '').replace(/\r\n?/g, '\n').trim();
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  const field = (names) => new RegExp(`^(?:${names})\\s*[:\\-–]\\s*(.{2,120})$`, 'im').exec(text)?.[1].trim() || '';
+  let title = '';
+  let company = field('company|employer|organi[sz]ation');
+  const first = lines[0] || '';
+  if (first && first.length <= 120 && !/^[-•*#]\s/.test(first)) {
+    const at = / (?:at|@|\|) ([^|–—-]+)$/.exec(first);
+    title = (at ? first.slice(0, at.index) : first).trim();
+    if (at && !company) company = at[1].trim();
+  }
+  return {
+    title,
+    company,
+    pay: salaryFromText(text),
+    workType: workTypeFrom(null, text),
+    location: field('locations?|where'),
+    description: text.length > 20000 ? text.slice(0, 20000) + '…' : text,
+  };
 }
 
 export async function scrape(url) {

@@ -1,6 +1,6 @@
 // Runtime-neutral API: takes a Web `Request`, returns a `Response`. Shared by the Node server (server.js)
 // and the Cloudflare Worker (worker.js). No Node-only imports here.
-import { scrape, detectAts } from './scraper.js';
+import { scrape, detectAts, parseText, companyFromHost } from './scraper.js';
 import { attachCompany, companyEnabled, companyKey } from './company.js';
 import { nblmEnabled, askNotebook, matchPrompt, letterPrompt, parseMatch } from './nblm.js';
 
@@ -173,6 +173,36 @@ async function route(req, store, env) {
     job.updatedAt = new Date().toISOString();
     await store.put(job);
     return send(200, { job, scrapeError: scraped.error });
+  }
+
+  // Scraping failed (or got it wrong): the user pastes the posting text and we run the text heuristics on it.
+  // The text becomes the description. Pay, work type and location are overwritten when found; title and company
+  // only when they are empty or placeholders (the "Untitled role" fallback, or the guess from the URL's host).
+  if (req.method === 'POST' && sub === 'parse') {
+    const body = await readBody(req);
+    const pasted = typeof body.text === 'string' ? body.text.slice(0, 200_000) : '';
+    if (pasted.trim().length < 20) return send(400, { error: 'Paste the job posting text first' });
+    const parsed = parseText(pasted);
+    const filled = [];
+    for (const k of ['pay', 'workType', 'location']) {
+      if (parsed[k] && parsed[k] !== job[k]) {
+        job[k] = parsed[k];
+        filled.push(k);
+      }
+    }
+    if (parsed.title && (!job.title || job.title === 'Untitled role')) {
+      job.title = parsed.title;
+      filled.push('title');
+    }
+    if (parsed.company && (!job.company || job.company === companyFromHost(job.url))) {
+      job.company = parsed.company;
+      delete job.companyInfo; // looked up under the old name
+      filled.push('company');
+    }
+    job.description = parsed.description;
+    job.updatedAt = new Date().toISOString();
+    await store.put(job);
+    return send(200, { job, filled });
   }
 
   // (Re)look up the company. A failure leaves the stored info untouched.

@@ -155,3 +155,5 @@ header nav a.active { font-weight: 600; }
 .card .chip.co { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip.r-plain { background: transparent; color: var(--muted); border-color: var(--border); font-weight: 400; }
 .chip.r-plain small { opacity: 1; }
+.desc textarea.posting { width: 100%; min-height: 200px; margin-top: 8px; resize: vertical; font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+.desc .row { margin-top: 8px; }
